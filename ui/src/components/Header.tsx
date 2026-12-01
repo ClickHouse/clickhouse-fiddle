@@ -3,6 +3,8 @@ import {
   Badge, Button, IconButton, Select, ThemeName,
 } from '@clickhouse/click-ui';
 
+import VersionSelect from './VersionSelect';
+
 // formatElapsed renders a seconds count as m:ss (e.g. 83 -> "1:23").
 function formatElapsed(totalSeconds: number): string {
   const minutes = Math.floor(totalSeconds / 60);
@@ -69,15 +71,12 @@ function Header({
         />
       </div>
 
-      <div className="app-header-select-version">
-        <Select
-          value={selectedVersion}
-          options={toOptions(tags)}
-          onSelect={onVersionChange}
-          disabled={requestIsRunning}
-          showSearch
-        />
-      </div>
+      <VersionSelect
+        tags={tags}
+        value={selectedVersion}
+        disabled={requestIsRunning}
+        onSelect={onVersionChange}
+      />
 
       <div className="app-header-select-build">
         <Select
