@@ -17,7 +17,7 @@
     "react": "latest",
     "react-dom": "latest",
     "react-resizable-panels": "^2.1.7",
-    "react-router-dom": "^7.18.2",
+    "react-router-dom": "^7.18.7",
     "react-scripts": "^5.0.1",
     "typescript": "latest"
   },
