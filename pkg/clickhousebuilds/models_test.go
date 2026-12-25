@@ -62,3 +62,22 @@ func TestAMDBuildJob(t *testing.T) {
 		}
 	}
 }
+
+func TestBinaryURL(t *testing.T) {
+	const dir = "https://x/REFs/26.3/abc/build_amd_debug/"
+
+	// Older branches also publish packages, only the standalone binary is of interest.
+	job := Result{Links: []string{
+		dir + "clickhouse-client_26.3.14.45_amd64.deb",
+		dir + "unit_tests_dbms.zst",
+		dir + "clickhouse",
+		dir + "job.log",
+	}}
+	if url, ok := job.BinaryURL(); !ok || url != dir+"clickhouse" {
+		t.Errorf("BinaryURL() = %q, %v; want the clickhouse binary", url, ok)
+	}
+
+	if url, ok := (Result{Links: []string{dir + "job.log"}}).BinaryURL(); ok {
+		t.Errorf("BinaryURL() = %q for a job without a binary", url)
+	}
+}

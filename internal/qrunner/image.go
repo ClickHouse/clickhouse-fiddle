@@ -18,8 +18,7 @@ const (
 // ImageStatus is the result of an EnsureImage call.
 type ImageStatus struct {
 	State ImageState `json:"state"`
-	// Detail is a human-readable progress stage while State is ImageBuilding
-	// (e.g. "Downloading packages", "Installing packages").
+	// Detail is a human-readable progress stage while State is ImageBuilding.
 	Detail string `json:"detail,omitempty"`
 	// Logs is a tail of the build output, streamed while State is ImageBuilding.
 	Logs string `json:"logs,omitempty"`

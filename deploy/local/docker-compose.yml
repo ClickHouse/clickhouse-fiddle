@@ -6,7 +6,7 @@
 # Runs are stored in an in-memory DynamoDB; Docker Hub tags are listed anonymously.
 #
 # The backend builds debug/sanitizer images on the host Docker daemon (via the mounted
-# docker.sock) and needs outbound internet to pull ubuntu:22.04 and the CI .deb packages.
+# docker.sock) and needs outbound internet to pull ubuntu:22.04 and the CI binaries.
 
 services:
   dynamodb-local:
