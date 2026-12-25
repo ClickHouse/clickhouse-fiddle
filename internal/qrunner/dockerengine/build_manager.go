@@ -24,6 +24,11 @@ import (
 // repeatedly while still allowing eventual retries.
 const retryCooldown = time.Minute
 
+const (
+	buildAttempts   = 3
+	buildRetryDelay = 5 * time.Second
+)
+
 // File modes for the entries written into the build-context tar.
 const (
 	tarFileMode       = 0o644
@@ -298,8 +303,10 @@ func (m *buildManager) build(fqn, version string, bt buildtype.BuildType, spec c
 	}
 
 	args := buildArgs(spec)
-	err = m.engine.buildImage(ctx, buildCtx, fqn, args, func(line string) {
-		m.onBuildLine(fqn, line)
+	err = withRetry(ctx, buildAttempts, buildRetryDelay, func() error {
+		return m.engine.buildImage(ctx, bytes.NewReader(buildCtx.Bytes()), fqn, args, func(line string) {
+			m.onBuildLine(fqn, line)
+		})
 	})
 	if err != nil {
 		m.logger.Error().Err(err).Str("image", fqn).Msg("image build failed")
@@ -331,6 +338,21 @@ func (m *buildManager) finish(fqn string, err error) {
 		rec.state = qrunner.ImageReady
 		rec.logLines = nil
 	}
+}
+
+// withRetry calls fn until it succeeds, at most attempts times, with delay between the calls.
+func withRetry(ctx context.Context, attempts int, delay time.Duration, fn func() error) error {
+	err := fn()
+	for i := 1; i < attempts && err != nil; i++ {
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(delay):
+			err = fn()
+		}
+	}
+
+	return err
 }
 
 // buildArgs assembles the Docker build args for a non-release build.

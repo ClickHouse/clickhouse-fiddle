@@ -64,6 +64,22 @@ func TestClassifyBuildStage(t *testing.T) {
 	}
 }
 
+func TestWithRetry(t *testing.T) {
+	results := []error{assert.AnError, assert.AnError, nil}
+	calls := 0
+	fn := func() error {
+		calls++
+		return results[calls-1]
+	}
+
+	require.NoError(t, withRetry(context.Background(), 3, 0, fn))
+	assert.Equal(t, 3, calls)
+
+	calls = 0
+	require.Error(t, withRetry(context.Background(), 2, 0, fn))
+	assert.Equal(t, 2, calls)
+}
+
 func TestBuildManagerDisabled(t *testing.T) {
 	var m *buildManager
 	assert.False(t, m.enabled())
