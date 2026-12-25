@@ -43,7 +43,8 @@ docker_image:
     # [OPTIONAL] GitHub token. Raises the API rate limit for tag resolution. Default: none.
     github_token: ""
 
-    # [OPTIONAL] How long resolved artifact URLs are cached. Default: 30m.
+    # [OPTIONAL] How long resolved artifact URLs are cached.
+    # After this time `head` moves to a newer build, which needs a new image.
     resolve_cache_ttl: 30m
 
     # [OPTIONAL] Maximum duration of a single image build. Default: 45m.

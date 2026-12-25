@@ -2,7 +2,6 @@ package dockerengine
 
 import (
 	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"strings"
 
@@ -23,20 +22,13 @@ func PlaygroundImageName(repository, digest string) string {
 // key across requests and restarts. The "chp-" prefix keeps it subject to the same image GC
 // as pulled images (see IsPlaygroundImageName).
 func PlaygroundBuildImageName(bt buildtype.BuildType, version, binaryURL string) string {
-	repo := fmt.Sprintf("chp-build-%s-%s", bt, sanitizeRef(version))
+	sum := sha256.Sum256([]byte(binaryURL))
 
-	return fmt.Sprintf("%s:%s", repo, hashURL(binaryURL))
+	return fmt.Sprintf("chp-build-%s-%s:%x", bt, sanitizeRef(version), sum[:16])
 }
 
 func IsPlaygroundImageName(name string) bool {
 	return strings.HasPrefix(name, "chp-")
-}
-
-// hashURL returns a short hex digest of the URL, usable as a Docker image tag.
-func hashURL(url string) string {
-	sum := sha256.Sum256([]byte(url))
-
-	return hex.EncodeToString(sum[:])[:32]
 }
 
 // sanitizeRef replaces characters that are invalid in a Docker image name component with '-'.

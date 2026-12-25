@@ -47,35 +47,11 @@ func TestGetReport(t *testing.T) {
 	]}`
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/REFs/26.3/abc/result_releasebranchci.json" {
-			http.NotFound(w, r)
-			return
-		}
-		_, _ = w.Write([]byte(body))
-	}))
-	defer srv.Close()
-
-	c := NewClient(zerolog.Nop(), Config{ReportBaseURL: srv.URL})
-	report, err := c.GetReport(context.Background(), "26.3", "abc")
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-
-	job, ok := report.FindResult("Build (amd_asan)")
-	if !ok {
-		t.Fatal("expected to find Build (amd_asan)")
-	}
-	if len(job.Links) != 1 {
-		t.Errorf("links = %v", job.Links)
-	}
-}
-
-func TestGetReportPerWorkflowLayout(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/REFs/26.10/abc/releasebranchci/result_releasebranchci.json",
+		case "/REFs/26.3/abc/result_releasebranchci.json",
+			"/REFs/26.10/abc/releasebranchci/result_releasebranchci.json",
 			"/REFs/master/abc/masterci/result_masterci.json":
-			_, _ = w.Write([]byte(`{"name":"CI","results":[]}`))
+			_, _ = w.Write([]byte(body))
 		default:
 			http.NotFound(w, r)
 		}
@@ -83,9 +59,18 @@ func TestGetReportPerWorkflowLayout(t *testing.T) {
 	defer srv.Close()
 
 	c := NewClient(zerolog.Nop(), Config{ReportBaseURL: srv.URL})
-	for _, ref := range []string{"26.10", "master"} {
-		if _, err := c.GetReport(context.Background(), ref, "abc"); err != nil {
-			t.Errorf("%s: unexpected error: %v", ref, err)
+	for _, ref := range []string{"26.3", "26.10", "master"} {
+		report, err := c.GetReport(context.Background(), ref, "abc")
+		if err != nil {
+			t.Fatalf("%s: unexpected error: %v", ref, err)
+		}
+
+		job, ok := report.FindResult("Build (amd_asan)")
+		if !ok {
+			t.Fatalf("%s: expected to find Build (amd_asan)", ref)
+		}
+		if len(job.Links) != 1 {
+			t.Errorf("%s: links = %v", ref, job.Links)
 		}
 	}
 }
