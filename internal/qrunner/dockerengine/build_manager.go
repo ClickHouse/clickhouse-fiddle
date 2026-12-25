@@ -103,7 +103,7 @@ func (m *buildManager) resolve(ctx context.Context, version string, bt buildtype
 		return "", cibuild.BuildSpec{}, err
 	}
 
-	return PlaygroundBuildImageName(bt, version, spec.BinaryURL), spec, nil
+	return PlaygroundBuildImageName(bt, spec.Version, spec.BinaryURL), spec, nil
 }
 
 func (m *buildManager) imageExists(ctx context.Context, fqn string) bool {

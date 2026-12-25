@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/lodthe/clickhouse-playground/internal/buildtype"
+	"github.com/lodthe/clickhouse-playground/internal/dockertag"
 	"github.com/lodthe/clickhouse-playground/pkg/clickhousebuilds"
 
 	"github.com/rs/zerolog"
@@ -20,10 +21,12 @@ type mockClient struct {
 	report    *clickhousebuilds.Report
 	reportErr error
 
+	gotTag string
 	gotRef string
 }
 
-func (m *mockClient) ResolveCommitSHA(_ context.Context, _ string) (string, error) {
+func (m *mockClient) ResolveCommitSHA(_ context.Context, tag string) (string, error) {
+	m.gotTag = tag
 	return m.sha, m.shaErr
 }
 
@@ -34,6 +37,17 @@ func (m *mockClient) GetRecentCommitSHAs(_ context.Context, _ string, _ int) ([]
 func (m *mockClient) GetReport(_ context.Context, ref, _ string) (*clickhousebuilds.Report, error) {
 	m.gotRef = ref
 	return m.report, m.reportErr
+}
+
+type mockTags []string
+
+func (m mockTags) GetAll() []dockertag.Image {
+	images := make([]dockertag.Image, 0, len(m))
+	for _, tag := range m {
+		images = append(images, dockertag.Image{Tag: tag})
+	}
+
+	return images
 }
 
 const base = "https://clickhouse-builds.s3.amazonaws.com/REFs/26.3/abc/build_amd_asan/"
@@ -58,7 +72,9 @@ func asanReport() *clickhousebuilds.Report {
 }
 
 func newTestResolver(c buildsClient) *resolver {
-	return &resolver{cli: c, logger: zerolog.Nop(), ttl: DefaultCacheTTL, cache: map[string]cacheEntry{}}
+	tags := mockTags{"head", "latest", "26.3.14.45", "26.10.2.103", "26.10.2.103-alpine", "26.10", "26.9.25.15"}
+
+	return &resolver{cli: c, tags: tags, logger: zerolog.Nop(), ttl: DefaultCacheTTL, cache: map[string]cacheEntry{}}
 }
 
 func TestResolveSuccess(t *testing.T) {
@@ -94,6 +110,36 @@ func TestResolveShortRefUsesBranchCommits(t *testing.T) {
 	}
 	if spec.BinaryURL != base+"clickhouse" {
 		t.Errorf("binary = %q, want %q", spec.BinaryURL, base+"clickhouse")
+	}
+}
+
+func TestResolveVersionAliases(t *testing.T) {
+	cases := []struct {
+		version     string
+		wantVersion string
+		wantRef     string
+		wantTag     string // "" if there is no tag to look up
+	}{
+		{"head", "head", "master", ""},
+		{"head-alpine", "head", "master", ""},
+		// Compared numerically: 26.10 is newer than 26.9.
+		{"latest", "26.10.2.103", "26.10", "v26.10.2.103-stable"},
+		{"latest-alpine", "26.10.2.103", "26.10", "v26.10.2.103-stable"},
+		{"26.3.14.45-alpine", "26.3.14.45", "26.3", "v26.3.14.45-stable"},
+	}
+
+	for _, tc := range cases {
+		m := &mockClient{sha: "abc", recentSHAs: []string{"def"}, report: asanReport()}
+		r := newTestResolver(m)
+
+		spec, err := r.Resolve(context.Background(), tc.version, buildtype.ASAN)
+		if err != nil {
+			t.Fatalf("%s: unexpected error: %v", tc.version, err)
+		}
+		if spec.Version != tc.wantVersion || m.gotRef != tc.wantRef || m.gotTag != tc.wantTag {
+			t.Errorf("%s: version %q, ref %q, tag %q; want %q, %q, %q",
+				tc.version, spec.Version, m.gotRef, m.gotTag, tc.wantVersion, tc.wantRef, tc.wantTag)
+		}
 	}
 }
 
@@ -143,7 +189,7 @@ func TestResolveErrors(t *testing.T) {
 		{
 			name:    "bad version",
 			client:  &mockClient{sha: "abc", report: asanReport()},
-			version: "head",
+			version: "26",
 			bt:      buildtype.ASAN,
 		},
 		{

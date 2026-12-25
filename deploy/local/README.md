@@ -22,7 +22,7 @@ Then open **http://localhost:3001**. The backend API is on **http://localhost:90
 
 ## Checking the feature
 
-1. Pick a recent **version** (e.g. a `26.x.y.z` / `24.8.x.y` release tag) in the dropdown.
+1. Pick a recent **version** (`latest`, `head`, or a `26.x.y.z` release tag) in the dropdown.
 2. Pick a **Build** other than `release` (e.g. `asan`).
 3. Click **Run query**. The first run resolves the version's CI artifacts and builds the
    image locally — this takes several minutes and shows a "Building … image" status. Once

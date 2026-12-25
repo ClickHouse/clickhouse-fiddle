@@ -89,7 +89,7 @@ func main() {
 	tagStorage.RunBackgroundUpdate()
 
 	// Build the CI artifact resolver used for local debug/sanitizer image builds.
-	resolver := newBuildResolver(config, logger)
+	resolver := newBuildResolver(config, logger, tagStorage)
 
 	// Create runners and the coordinator.
 	runners := initializeRunners(ctx, config, tagStorage, resolver, logger)
@@ -187,7 +187,7 @@ func newRouterOpts(
 
 // newBuildResolver constructs the CI artifact resolver used for local image builds.
 // It returns nil when local builds are disabled.
-func newBuildResolver(config *Config, logger zerolog.Logger) cibuild.Resolver {
+func newBuildResolver(config *Config, logger zerolog.Logger, tagStorage *dockertag.Cache) cibuild.Resolver {
 	b := config.DockerImage.Builds
 	if !b.Enabled {
 		return nil
@@ -200,7 +200,7 @@ func newBuildResolver(config *Config, logger zerolog.Logger) cibuild.Resolver {
 		GitHubToken:   b.GitHubToken,
 	})
 
-	return cibuild.NewResolver(logger, cli, cibuild.Config{CacheTTL: b.ResolveCacheTTL})
+	return cibuild.NewResolver(logger, cli, tagStorage, cibuild.Config{CacheTTL: b.ResolveCacheTTL})
 }
 
 func initializeRunners(ctx context.Context, config *Config, tagStorage *dockertag.Cache, resolver cibuild.Resolver, logger zerolog.Logger) []*coordinator.Runner {

@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/lodthe/clickhouse-playground/internal/buildtype"
+	"github.com/lodthe/clickhouse-playground/internal/dockertag"
+	"github.com/lodthe/clickhouse-playground/pkg/chspec"
 	"github.com/lodthe/clickhouse-playground/pkg/clickhousebuilds"
 
 	"github.com/pkg/errors"
@@ -22,9 +24,8 @@ import (
 // fullVersionRe matches a fully qualified release version like "26.3.14.45".
 var fullVersionRe = regexp.MustCompile(`^\d+\.\d+\.\d+\.\d+$`)
 
-// maxCandidateCommits bounds how many recent release-branch commits are probed when a version
-// does not map to an exact tagged commit (e.g. a "major.minor" ref like "26.2").
-const maxCandidateCommits = 5
+// maxCandidateCommits bounds how many recent branch commits are probed for a build.
+const maxCandidateCommits = 10
 
 // BuildSpec describes how to build a ClickHouse image for a non-release build type.
 type BuildSpec struct {
@@ -35,6 +36,7 @@ type BuildSpec struct {
 }
 
 // Resolver maps a (version, build type) pair to a BuildSpec.
+// The version is a Docker tag for example "latest", "head" or "26.3-alpine".
 type Resolver interface {
 	Resolve(ctx context.Context, version string, bt buildtype.BuildType) (BuildSpec, error)
 }
@@ -46,6 +48,11 @@ type buildsClient interface {
 	GetReport(ctx context.Context, ref, sha string) (*clickhousebuilds.Report, error)
 }
 
+// tagLister is the subset of dockertag.Cache the resolver depends on.
+type tagLister interface {
+	GetAll() []dockertag.Image
+}
+
 type cacheEntry struct {
 	spec      BuildSpec
 	expiresAt time.Time
@@ -53,6 +60,7 @@ type cacheEntry struct {
 
 type resolver struct {
 	cli    buildsClient
+	tags   tagLister
 	logger zerolog.Logger
 	ttl    time.Duration
 
@@ -61,7 +69,7 @@ type resolver struct {
 }
 
 // NewResolver creates a Resolver backed by the given client.
-func NewResolver(logger zerolog.Logger, cli buildsClient, cfg Config) Resolver {
+func NewResolver(logger zerolog.Logger, cli buildsClient, tags tagLister, cfg Config) Resolver {
 	ttl := cfg.CacheTTL
 	if ttl <= 0 {
 		ttl = DefaultCacheTTL
@@ -69,6 +77,7 @@ func NewResolver(logger zerolog.Logger, cli buildsClient, cfg Config) Resolver {
 
 	return &resolver{
 		cli:    cli,
+		tags:   tags,
 		logger: logger,
 		ttl:    ttl,
 		cache:  make(map[string]cacheEntry),
@@ -80,14 +89,15 @@ func (r *resolver) Resolve(ctx context.Context, version string, bt buildtype.Bui
 		return BuildSpec{}, errors.New("release builds are served from Docker Hub, not built locally")
 	}
 
+	version, ref, err := r.resolveVersion(version)
+	if err != nil {
+		return BuildSpec{}, err
+	}
+
+	// Aliases of one version share a cache entry.
 	key := version + "/" + bt.String()
 	if spec, ok := r.cached(key); ok {
 		return spec, nil
-	}
-
-	ref, err := releaseBranchRef(version)
-	if err != nil {
-		return BuildSpec{}, err
 	}
 
 	shas, err := r.candidateSHAs(ctx, version, ref)
@@ -136,9 +146,38 @@ func (r *resolver) Resolve(ctx context.Context, version string, bt buildtype.Bui
 	return BuildSpec{}, errors.Wrapf(lastErr, "no %s build available for %s", bt, version)
 }
 
+// resolveVersion maps a Docker tag to its ClickHouse version and its CI branch.
+func (r *resolver) resolveVersion(version string) (resolved, ref string, err error) {
+	// "26.3-alpine" holds the same build as "26.3".
+	resolved, _, _ = strings.Cut(version, "-")
+
+	switch resolved {
+	case "head":
+		return resolved, clickhousebuilds.MasterRef, nil
+	case "latest":
+		resolved = r.newestRelease()
+	}
+
+	ref, err = releaseBranchRef(resolved)
+
+	return resolved, ref, err
+}
+
+// newestRelease returns the newest release among the Docker tags. "latest" points to it.
+func (r *resolver) newestRelease() string {
+	newest := ""
+	for _, img := range r.tags.GetAll() {
+		if fullVersionRe.MatchString(img.Tag) && chspec.IsGreater(chspec.Parse(img.Tag), chspec.Parse(newest)) {
+			newest = img.Tag
+		}
+	}
+
+	return newest
+}
+
 // candidateSHAs returns the commit shas to probe for a version, newest-first. A fully
 // qualified version is mapped to its "-stable" tag commit; short refs (and tag-resolution
-// failures) fall back to the most recent commits on the release branch.
+// failures) fall back to the most recent commits on the branch.
 func (r *resolver) candidateSHAs(ctx context.Context, version, ref string) ([]string, error) {
 	var shas []string
 
@@ -169,7 +208,7 @@ func (r *resolver) candidateSHAs(ctx context.Context, version, ref string) ([]st
 	}
 
 	if len(shas) == 0 {
-		return nil, errors.Errorf("no commits found for release branch %s", ref)
+		return nil, errors.Errorf("no commits found for branch %s", ref)
 	}
 
 	return shas, nil
