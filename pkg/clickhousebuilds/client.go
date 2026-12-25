@@ -1,9 +1,8 @@
 // Package clickhousebuilds is a client for discovering ClickHouse CI build artifacts.
 //
-// On release branches, ClickHouse CI (praktika) publishes debug and sanitizer .deb
-// packages to S3 and records their URLs in a per-commit report JSON. This client
-// resolves a released version to its commit sha (via the GitHub API) and fetches the
-// corresponding ReleaseBranchCI report.
+// ClickHouse CI (praktika) publishes debug and sanitizer builds to S3 and records
+// their URLs in a per-commit report JSON. This client resolves a released version to
+// its commit sha (via the GitHub API) and fetches the report of that commit.
 package clickhousebuilds
 
 import (
@@ -27,9 +26,8 @@ const (
 	// DefaultRepository is the ClickHouse GitHub repository.
 	DefaultRepository = "ClickHouse/ClickHouse"
 
-	// releaseBranchCIReportFile is the report file name for the ReleaseBranchCI workflow.
-	// It follows praktika's task-name normalization (lowercase, non-alphanumeric -> '_').
-	releaseBranchCIReportFile = "result_releasebranchci.json"
+	// MasterRef is the branch that "head" images are built from.
+	MasterRef = "master"
 
 	// errorBodyLimit bounds how much of an error response body is read for diagnostics.
 	errorBodyLimit = 512
@@ -123,9 +121,9 @@ func (c *Client) ResolveCommitSHA(ctx context.Context, ref string) (string, erro
 	return payload.SHA, nil
 }
 
-// GetRecentCommitSHAs returns up to limit of the most recent commit shas on a release branch
-// ref (e.g. "26.3"), newest first. It reads the branch's commits.json, where commits are
-// ordered oldest to newest.
+// Returns up to limit of the most recent commit shas on a branch ref
+// ("master" or a release branch such as "26.3"), newest first. It reads the branch's
+// commits.json, where commits are ordered oldest to newest.
 func (c *Client) GetRecentCommitSHAs(ctx context.Context, ref string, limit int) ([]string, error) {
 	url := fmt.Sprintf("%s/REFs/%s/commits.json", c.reportBaseURL, ref)
 
@@ -141,7 +139,7 @@ func (c *Client) GetRecentCommitSHAs(ctx context.Context, ref string, limit int)
 	defer resp.Body.Close()
 
 	if resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusNotFound {
-		return nil, errors.Errorf("no release branch %q found (status %d)", ref, resp.StatusCode)
+		return nil, errors.Errorf("no branch %q found (status %d)", ref, resp.StatusCode)
 	}
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, errorBodyLimit))
@@ -165,11 +163,29 @@ func (c *Client) GetRecentCommitSHAs(ctx context.Context, ref string, limit int)
 	return shas, nil
 }
 
-// GetReleaseBranchReport fetches the ReleaseBranchCI report for the given release-branch
-// ref (e.g. "26.3") and commit sha.
-func (c *Client) GetReleaseBranchReport(ctx context.Context, ref, sha string) (*Report, error) {
-	url := fmt.Sprintf("%s/REFs/%s/%s/%s", c.reportBaseURL, ref, sha, releaseBranchCIReportFile)
+var errReportNotFound = errors.New("does not exist or expired")
 
+// Fetches the CI report for the given branch ref ("master" or a release branch i.e. "26.3") and commit sha.
+func (c *Client) GetReport(ctx context.Context, ref, sha string) (*Report, error) {
+	workflow := "releasebranchci"
+	if ref == MasterRef {
+		workflow = "masterci"
+	}
+
+	dir := fmt.Sprintf("%s/REFs/%s/%s", c.reportBaseURL, ref, sha)
+	file := "result_" + workflow + ".json"
+
+	// New CI keeps the report in a per-workflow directory.
+	// Older release branches keep it next to the sha.
+	report, err := c.fetchReport(ctx, dir+"/"+workflow+"/"+file)
+	if errors.Is(err, errReportNotFound) {
+		report, err = c.fetchReport(ctx, dir+"/"+file)
+	}
+
+	return report, errors.Wrapf(err, "report for %s@%s", ref, sha)
+}
+
+func (c *Client) fetchReport(ctx context.Context, url string) (*Report, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, http.NoBody)
 	if err != nil {
 		return nil, errors.Wrap(err, "failed to create request")
@@ -182,7 +198,7 @@ func (c *Client) GetReleaseBranchReport(ctx context.Context, ref, sha string) (*
 	defer resp.Body.Close()
 
 	if resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusNotFound {
-		return nil, errors.Errorf("report for %s@%s does not exist or expired (status %d)", ref, sha, resp.StatusCode)
+		return nil, errReportNotFound
 	}
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, errorBodyLimit))
@@ -194,7 +210,7 @@ func (c *Client) GetReleaseBranchReport(ctx context.Context, ref, sha string) (*
 		return nil, errors.Wrap(err, "failed to decode report")
 	}
 
-	c.log.Debug().Str("ref", ref).Str("sha", sha).Int("results", len(report.Results)).Msg("fetched release branch report")
+	c.log.Debug().Str("url", url).Int("results", len(report.Results)).Msg("fetched CI report")
 
 	return report, nil
 }

@@ -31,7 +31,7 @@ func (m *mockClient) GetRecentCommitSHAs(_ context.Context, _ string, _ int) ([]
 	return m.recentSHAs, m.recentErr
 }
 
-func (m *mockClient) GetReleaseBranchReport(_ context.Context, ref, _ string) (*clickhousebuilds.Report, error) {
+func (m *mockClient) GetReport(_ context.Context, ref, _ string) (*clickhousebuilds.Report, error) {
 	m.gotRef = ref
 	return m.report, m.reportErr
 }

@@ -43,7 +43,7 @@ type Resolver interface {
 type buildsClient interface {
 	ResolveCommitSHA(ctx context.Context, ref string) (string, error)
 	GetRecentCommitSHAs(ctx context.Context, ref string, limit int) ([]string, error)
-	GetReleaseBranchReport(ctx context.Context, ref, sha string) (*clickhousebuilds.Report, error)
+	GetReport(ctx context.Context, ref, sha string) (*clickhousebuilds.Report, error)
 }
 
 type cacheEntry struct {
@@ -98,7 +98,7 @@ func (r *resolver) Resolve(ctx context.Context, version string, bt buildtype.Bui
 	// Probe candidate commits newest-first until one has a successful build for the variant.
 	var lastErr error
 	for _, sha := range shas {
-		report, err := r.cli.GetReleaseBranchReport(ctx, ref, sha)
+		report, err := r.cli.GetReport(ctx, ref, sha)
 		if err != nil {
 			lastErr = err
 			continue

@@ -41,9 +41,9 @@ func TestResolveCommitSHANotFound(t *testing.T) {
 	}
 }
 
-func TestGetReleaseBranchReport(t *testing.T) {
+func TestGetReport(t *testing.T) {
 	const body = `{"name":"ReleaseBranchCI","status":"success","results":[
-		{"name":"Build (amd_asan)","status":"success","links":["https://x/clickhouse-server_26.3.14.45_amd64.deb"]}
+		{"name":"Build (amd_asan)","status":"success","links":["https://x/clickhouse"]}
 	]}`
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -56,7 +56,7 @@ func TestGetReleaseBranchReport(t *testing.T) {
 	defer srv.Close()
 
 	c := NewClient(zerolog.Nop(), Config{ReportBaseURL: srv.URL})
-	report, err := c.GetReleaseBranchReport(context.Background(), "26.3", "abc")
+	report, err := c.GetReport(context.Background(), "26.3", "abc")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -70,14 +70,34 @@ func TestGetReleaseBranchReport(t *testing.T) {
 	}
 }
 
-func TestGetReleaseBranchReportExpired(t *testing.T) {
+func TestGetReportPerWorkflowLayout(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/REFs/26.10/abc/releasebranchci/result_releasebranchci.json",
+			"/REFs/master/abc/masterci/result_masterci.json":
+			_, _ = w.Write([]byte(`{"name":"CI","results":[]}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	c := NewClient(zerolog.Nop(), Config{ReportBaseURL: srv.URL})
+	for _, ref := range []string{"26.10", "master"} {
+		if _, err := c.GetReport(context.Background(), ref, "abc"); err != nil {
+			t.Errorf("%s: unexpected error: %v", ref, err)
+		}
+	}
+}
+
+func TestGetReportExpired(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusForbidden)
 	}))
 	defer srv.Close()
 
 	c := NewClient(zerolog.Nop(), Config{ReportBaseURL: srv.URL})
-	if _, err := c.GetReleaseBranchReport(context.Background(), "26.3", "abc"); err == nil {
+	if _, err := c.GetReport(context.Background(), "26.3", "abc"); err == nil {
 		t.Error("expected error for expired/missing report")
 	}
 }
