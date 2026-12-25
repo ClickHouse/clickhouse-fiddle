@@ -18,23 +18,23 @@ func PlaygroundImageName(repository, digest string) string {
 }
 
 // PlaygroundBuildImageName builds a deterministic, content-addressed name for a locally
-// built (debug/sanitizer) image. The download-URLs hash in the tag makes the name change
-// whenever the underlying artifacts change, so the same name can be safely reused as a cache
+// built (debug/sanitizer) image. The binary-URL hash in the tag makes the name change
+// whenever the underlying build changes, so the same name can be safely reused as a cache
 // key across requests and restarts. The "chp-" prefix keeps it subject to the same image GC
 // as pulled images (see IsPlaygroundImageName).
-func PlaygroundBuildImageName(bt buildtype.BuildType, version string, downloadURLs []string) string {
+func PlaygroundBuildImageName(bt buildtype.BuildType, version, binaryURL string) string {
 	repo := fmt.Sprintf("chp-build-%s-%s", bt, sanitizeRef(version))
 
-	return fmt.Sprintf("%s:%s", repo, hashURLs(downloadURLs))
+	return fmt.Sprintf("%s:%s", repo, hashURL(binaryURL))
 }
 
 func IsPlaygroundImageName(name string) bool {
 	return strings.HasPrefix(name, "chp-")
 }
 
-// hashURLs returns a short hex digest of the download URLs, usable as a Docker image tag.
-func hashURLs(urls []string) string {
-	sum := sha256.Sum256([]byte(strings.Join(urls, "\n")))
+// hashURL returns a short hex digest of the URL, usable as a Docker image tag.
+func hashURL(url string) string {
+	sum := sha256.Sum256([]byte(url))
 
 	return hex.EncodeToString(sum[:])[:32]
 }

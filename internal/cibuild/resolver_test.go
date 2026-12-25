@@ -48,12 +48,8 @@ func asanReport() *clickhousebuilds.Report {
 				Name:   "Build (amd_asan)",
 				Status: "success",
 				Links: []string{
+					base + "unit_tests_dbms.zst",
 					base + "clickhouse",
-					base + "clickhouse-common-static-dbg_26.3.14.45_amd64.deb",
-					base + "clickhouse-common-static_26.3.14.45_amd64.deb",
-					base + "clickhouse-keeper_26.3.14.45_amd64.deb",
-					base + "clickhouse-client_26.3.14.45_amd64.deb",
-					base + "clickhouse-server_26.3.14.45_amd64.deb",
 					base + "job.log",
 				},
 			},
@@ -79,19 +75,8 @@ func TestResolveSuccess(t *testing.T) {
 	if spec.Version != "26.3.14.45" {
 		t.Errorf("version = %q", spec.Version)
 	}
-
-	want := []string{
-		base + "clickhouse-common-static_26.3.14.45_amd64.deb",
-		base + "clickhouse-server_26.3.14.45_amd64.deb",
-		base + "clickhouse-client_26.3.14.45_amd64.deb",
-	}
-	if len(spec.DownloadURLs) != len(want) {
-		t.Fatalf("got %d urls, want %d: %v", len(spec.DownloadURLs), len(want), spec.DownloadURLs)
-	}
-	for i := range want {
-		if spec.DownloadURLs[i] != want[i] {
-			t.Errorf("url[%d] = %q, want %q", i, spec.DownloadURLs[i], want[i])
-		}
+	if spec.BinaryURL != base+"clickhouse" {
+		t.Errorf("binary = %q, want %q", spec.BinaryURL, base+"clickhouse")
 	}
 }
 
@@ -107,8 +92,8 @@ func TestResolveShortRefUsesBranchCommits(t *testing.T) {
 	if m.gotRef != "26.2" {
 		t.Errorf("ref = %q, want 26.2", m.gotRef)
 	}
-	if len(spec.DownloadURLs) != 3 {
-		t.Errorf("got %d urls, want 3", len(spec.DownloadURLs))
+	if spec.BinaryURL != base+"clickhouse" {
+		t.Errorf("binary = %q, want %q", spec.BinaryURL, base+"clickhouse")
 	}
 }
 
@@ -176,12 +161,12 @@ func TestResolveErrors(t *testing.T) {
 			bt:      buildtype.ASAN,
 		},
 		{
-			name: "missing package",
+			name: "missing binary",
 			client: &mockClient{sha: "abc", report: &clickhousebuilds.Report{
 				Results: []clickhousebuilds.Result{{
 					Name:   "Build (amd_asan)",
 					Status: "success",
-					Links:  []string{base + "clickhouse-server_26.3.14.45_amd64.deb"},
+					Links:  []string{base + "job.log"},
 				}},
 			}},
 			version: "26.3.14.45",

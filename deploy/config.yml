@@ -22,11 +22,9 @@ docker_image:
   image_tags_cache_expiration_time: 3m
 
   # [OPTIONAL] Local builds of non-release ClickHouse images (debug, asan, tsan, msan, ubsan).
-  # Release images are pulled from Docker Hub; the other build types are not published there,
-  # so when enabled the backend builds them locally from the .deb packages produced by
-  # ClickHouse CI on release branches, caches the resulting image, and runs it.
-  # These builds are large and slow (minutes), so they are prepared asynchronously via
-  # POST /api/images/prepare and polled via GET /api/images/status before running a query.
+  # Docker Hub does not have these images, so the backend builds them from ClickHouse CI
+  # binaries and caches them. A build takes minutes, so clients start it with
+  # POST /api/images/prepare and poll GET /api/images/status before they run a query.
   # Default: disabled.
   builds:
     enabled: false

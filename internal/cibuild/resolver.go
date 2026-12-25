@@ -1,14 +1,12 @@
-// Package cibuild resolves a released ClickHouse version and build type into the set of
-// .deb package URLs needed to build a matching Docker image locally.
+// Package cibuild finds the binary that ClickHouse CI built for a version and build type.
+// It handles only debug and sanitizer builds. Release builds come from Docker Hub.
 //
-// Release builds are served from Docker Hub and are not handled here. For debug and
-// sanitizer builds, the resolver maps the version to its commit sha and reads the
-// per-commit ReleaseBranchCI report to find the produced package URLs.
+// The resolver maps the version to a commit sha. The CI report of that commit contains
+// the URL of the binary. The playground builds a Docker image from that binary.
 package cibuild
 
 import (
 	"context"
-	"path"
 	"regexp"
 	"strings"
 	"sync"
@@ -32,8 +30,8 @@ const maxCandidateCommits = 5
 type BuildSpec struct {
 	// Version is the ClickHouse version, passed as the VERSION Docker build arg.
 	Version string
-	// DownloadURLs are the .deb package URLs passed as DIRECT_DOWNLOAD_URLS.
-	DownloadURLs []string
+	// URL of the clickhouse binary that CI built.
+	BinaryURL string
 }
 
 // Resolver maps a (version, build type) pair to a BuildSpec.
@@ -46,16 +44,6 @@ type buildsClient interface {
 	ResolveCommitSHA(ctx context.Context, ref string) (string, error)
 	GetRecentCommitSHAs(ctx context.Context, ref string, limit int) ([]string, error)
 	GetReleaseBranchReport(ctx context.Context, ref, sha string) (*clickhousebuilds.Report, error)
-}
-
-// requiredPackagePrefixes lists the .deb packages the official Dockerfile.ubuntu installs
-// (PACKAGES="clickhouse-client clickhouse-server clickhouse-common-static"). The trailing
-// underscore is significant: it separates the package name from the version and prevents
-// matching "clickhouse-common-static-dbg" or "clickhouse-keeper".
-var requiredPackagePrefixes = []string{
-	"clickhouse-common-static_",
-	"clickhouse-server_",
-	"clickhouse-client_",
 }
 
 type cacheEntry struct {
@@ -122,13 +110,13 @@ func (r *resolver) Resolve(ctx context.Context, version string, bt buildtype.Bui
 			continue
 		}
 
-		urls, err := selectPackageURLs(job.Links)
-		if err != nil {
-			lastErr = errors.Wrapf(err, "%s build artifacts at %s", bt, sha)
+		binaryURL, found := job.BinaryURL()
+		if !found {
+			lastErr = errors.Errorf("the amd64 %s build at %s@%s has no clickhouse binary", bt, ref, sha)
 			continue
 		}
 
-		spec := BuildSpec{Version: version, DownloadURLs: urls}
+		spec := BuildSpec{Version: version, BinaryURL: binaryURL}
 		r.store(key, spec)
 
 		r.logger.Info().
@@ -136,8 +124,7 @@ func (r *resolver) Resolve(ctx context.Context, version string, bt buildtype.Bui
 			Str("build_type", bt.String()).
 			Str("ref", ref).
 			Str("sha", sha).
-			Int("packages", len(urls)).
-			Msg("resolved CI build artifacts")
+			Msg("resolved CI build")
 
 		return spec, nil
 	}
@@ -215,27 +202,4 @@ func releaseBranchRef(version string) (string, error) {
 	}
 
 	return parts[0] + "." + parts[1], nil
-}
-
-// selectPackageURLs picks exactly one URL for each required package from the build job's links.
-func selectPackageURLs(links []string) ([]string, error) {
-	urls := make([]string, 0, len(requiredPackagePrefixes))
-
-	for _, prefix := range requiredPackagePrefixes {
-		var matched string
-		for _, link := range links {
-			base := path.Base(link)
-			if strings.HasPrefix(base, prefix) && strings.HasSuffix(base, ".deb") {
-				matched = link
-				break
-			}
-		}
-		if matched == "" {
-			return nil, errors.Errorf("missing package %s*.deb", prefix)
-		}
-
-		urls = append(urls, matched)
-	}
-
-	return urls, nil
 }

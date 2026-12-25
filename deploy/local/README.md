@@ -32,8 +32,8 @@ Then open **http://localhost:3001**. The backend API is on **http://localhost:90
 
 ## Notes
 
-- Outbound internet is required: the backend pulls `ubuntu:22.04` and the CI `.deb` packages,
-  and lists Docker Hub tags. Sanitizer/debug `.deb`s are large, so the first build is slow.
+- Outbound internet is required: the backend pulls `ubuntu:22.04` and the CI binary, and
+  lists Docker Hub tags. Sanitizer/debug binaries are large, so the first build is slow.
 - Build artifacts age out of CI S3 for older patch releases; if a variant fails to prepare
   with a "report … does not exist or expired" error, pick a more recent release version.
 - This stack is for local checking only. Production uses `../docker-compose.yml`.

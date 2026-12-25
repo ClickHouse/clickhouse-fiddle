@@ -51,8 +51,9 @@ const (
 	stageQueued     = "Waiting in build queue"
 	stagePreparing  = "Preparing build"
 	stagePullBase   = "Pulling base image"
-	stageDownload   = "Downloading packages"
-	stageInstall    = "Installing packages"
+	stagePackages   = "Installing system packages"
+	stageDownload   = "Downloading ClickHouse"
+	stageInstall    = "Installing ClickHouse"
 	stageFinalizing = "Finalizing image"
 )
 
@@ -102,7 +103,7 @@ func (m *buildManager) resolve(ctx context.Context, version string, bt buildtype
 		return "", cibuild.BuildSpec{}, err
 	}
 
-	return PlaygroundBuildImageName(bt, version, spec.DownloadURLs), spec, nil
+	return PlaygroundBuildImageName(bt, version, spec.BinaryURL), spec, nil
 }
 
 func (m *buildManager) imageExists(ctx context.Context, fqn string) bool {
@@ -240,14 +241,16 @@ func isProgressLine(line string) bool {
 // line carries no stage signal (the current stage is then kept).
 func classifyBuildStage(line string) string {
 	switch {
-	case strings.Contains(line, "installing from custom predefined urls"),
-		strings.Contains(line, ".deb"):
+	case strings.Contains(line, "installing from single binary url"):
 		return stageDownload
+	case strings.Contains(line, "Decompressing the binary"),
+		strings.Contains(line, "Copying ClickHouse binary"):
+		return stageInstall
 	case strings.Contains(line, "Selecting previously unselected"),
 		strings.Contains(line, "Preparing to unpack"),
 		strings.Contains(line, "Unpacking "),
 		strings.Contains(line, "Setting up "):
-		return stageInstall
+		return stagePackages
 	case strings.Contains(line, "system.build_options"),
 		strings.Contains(line, "locale-gen"),
 		strings.Contains(line, "exporting to"),
@@ -332,18 +335,9 @@ func (m *buildManager) finish(fqn string, err error) {
 
 // buildArgs assembles the Docker build args for a non-release build.
 func buildArgs(spec cibuild.BuildSpec) map[string]*string {
-	urls := strings.Join(spec.DownloadURLs, " ")
-	version := spec.Version
-	// The clickhouse-builds S3 bucket intermittently returns 5xx during downloads, so use a
-	// more generous retry budget than the Dockerfile's defaults (5 retries x 1s).
-	wgetRetries := "10"
-	wgetRetryDelay := "5"
-
 	return map[string]*string{
-		"DIRECT_DOWNLOAD_URLS": &urls,
-		"VERSION":              &version,
-		"WGET_RETRIES":         &wgetRetries,
-		"WGET_RETRY_DELAY":     &wgetRetryDelay,
+		"single_binary_location_url": &spec.BinaryURL,
+		"VERSION":                    &spec.Version,
 	}
 }
 

@@ -39,17 +39,29 @@ func TestBuildTarContext(t *testing.T) {
 }
 
 func TestBuildArgs(t *testing.T) {
-	spec := cibuild.BuildSpec{
-		Version:      "26.3.14.45",
-		DownloadURLs: []string{"https://x/a.deb", "https://x/b.deb"},
+	args := buildArgs(cibuild.BuildSpec{Version: "26.3.14.45", BinaryURL: "https://x/clickhouse"})
+
+	require.Contains(t, args, "single_binary_location_url")
+	require.Contains(t, args, "VERSION")
+	assert.Equal(t, "https://x/clickhouse", *args["single_binary_location_url"])
+	assert.Equal(t, "26.3.14.45", *args["VERSION"])
+}
+
+func TestClassifyBuildStage(t *testing.T) {
+	// Lines as the Docker build of the vendored Dockerfile prints them.
+	cases := []struct{ line, want string }{
+		{"Pulling from library/ubuntu", stagePullBase},
+		{"Selecting previously unselected package wget.", stagePackages},
+		{"installing from single binary url: https://x/build_amd_debug/clickhouse", stageDownload},
+		{"Decompressing the binary", stageInstall},
+		{"Copying ClickHouse binary to /usr/bin/clickhouse.new", stageInstall},
+		{"Step 19/29 : RUN clickhouse-local -q 'SELECT * FROM system.build_options'", stageFinalizing},
+		{"Creating symlink /usr/bin/clickhouse-server to /usr/bin/clickhouse.", ""},
 	}
 
-	args := buildArgs(spec)
-
-	require.Contains(t, args, "DIRECT_DOWNLOAD_URLS")
-	require.Contains(t, args, "VERSION")
-	assert.Equal(t, "https://x/a.deb https://x/b.deb", *args["DIRECT_DOWNLOAD_URLS"])
-	assert.Equal(t, "26.3.14.45", *args["VERSION"])
+	for _, c := range cases {
+		assert.Equal(t, c.want, classifyBuildStage(c.line), c.line)
+	}
 }
 
 func TestBuildManagerDisabled(t *testing.T) {
