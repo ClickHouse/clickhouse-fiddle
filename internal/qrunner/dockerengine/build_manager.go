@@ -24,6 +24,11 @@ import (
 // repeatedly while still allowing eventual retries.
 const retryCooldown = time.Minute
 
+const (
+	buildAttempts   = 3
+	buildRetryDelay = 5 * time.Second
+)
+
 // File modes for the entries written into the build-context tar.
 const (
 	tarFileMode       = 0o644
@@ -51,8 +56,9 @@ const (
 	stageQueued     = "Waiting in build queue"
 	stagePreparing  = "Preparing build"
 	stagePullBase   = "Pulling base image"
-	stageDownload   = "Downloading packages"
-	stageInstall    = "Installing packages"
+	stagePackages   = "Installing system packages"
+	stageDownload   = "Downloading ClickHouse"
+	stageInstall    = "Installing ClickHouse"
 	stageFinalizing = "Finalizing image"
 )
 
@@ -102,7 +108,7 @@ func (m *buildManager) resolve(ctx context.Context, version string, bt buildtype
 		return "", cibuild.BuildSpec{}, err
 	}
 
-	return PlaygroundBuildImageName(bt, version, spec.DownloadURLs), spec, nil
+	return PlaygroundBuildImageName(bt, spec.Version, spec.BinaryURL), spec, nil
 }
 
 func (m *buildManager) imageExists(ctx context.Context, fqn string) bool {
@@ -240,14 +246,16 @@ func isProgressLine(line string) bool {
 // line carries no stage signal (the current stage is then kept).
 func classifyBuildStage(line string) string {
 	switch {
-	case strings.Contains(line, "installing from custom predefined urls"),
-		strings.Contains(line, ".deb"):
+	case strings.Contains(line, "installing from single binary url"):
 		return stageDownload
+	case strings.Contains(line, "Decompressing the binary"),
+		strings.Contains(line, "Copying ClickHouse binary"):
+		return stageInstall
 	case strings.Contains(line, "Selecting previously unselected"),
 		strings.Contains(line, "Preparing to unpack"),
 		strings.Contains(line, "Unpacking "),
 		strings.Contains(line, "Setting up "):
-		return stageInstall
+		return stagePackages
 	case strings.Contains(line, "system.build_options"),
 		strings.Contains(line, "locale-gen"),
 		strings.Contains(line, "exporting to"),
@@ -295,8 +303,10 @@ func (m *buildManager) build(fqn, version string, bt buildtype.BuildType, spec c
 	}
 
 	args := buildArgs(spec)
-	err = m.engine.buildImage(ctx, buildCtx, fqn, args, func(line string) {
-		m.onBuildLine(fqn, line)
+	err = withRetry(ctx, buildAttempts, buildRetryDelay, func() error {
+		return m.engine.buildImage(ctx, bytes.NewReader(buildCtx.Bytes()), fqn, args, func(line string) {
+			m.onBuildLine(fqn, line)
+		})
 	})
 	if err != nil {
 		m.logger.Error().Err(err).Str("image", fqn).Msg("image build failed")
@@ -330,20 +340,26 @@ func (m *buildManager) finish(fqn string, err error) {
 	}
 }
 
+// withRetry calls fn until it succeeds, at most attempts times, with delay between the calls.
+func withRetry(ctx context.Context, attempts int, delay time.Duration, fn func() error) error {
+	err := fn()
+	for i := 1; i < attempts && err != nil; i++ {
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(delay):
+			err = fn()
+		}
+	}
+
+	return err
+}
+
 // buildArgs assembles the Docker build args for a non-release build.
 func buildArgs(spec cibuild.BuildSpec) map[string]*string {
-	urls := strings.Join(spec.DownloadURLs, " ")
-	version := spec.Version
-	// The clickhouse-builds S3 bucket intermittently returns 5xx during downloads, so use a
-	// more generous retry budget than the Dockerfile's defaults (5 retries x 1s).
-	wgetRetries := "10"
-	wgetRetryDelay := "5"
-
 	return map[string]*string{
-		"DIRECT_DOWNLOAD_URLS": &urls,
-		"VERSION":              &version,
-		"WGET_RETRIES":         &wgetRetries,
-		"WGET_RETRY_DELAY":     &wgetRetryDelay,
+		"single_binary_location_url": &spec.BinaryURL,
+		"VERSION":                    &spec.Version,
 	}
 }
 

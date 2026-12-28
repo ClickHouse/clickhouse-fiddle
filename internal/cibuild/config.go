@@ -3,7 +3,7 @@ package cibuild
 import "time"
 
 // DefaultCacheTTL is how long a successfully resolved BuildSpec is cached.
-// Resolved artifacts are immutable, so this mostly avoids repeated GitHub/S3 calls.
+// For "head" and short refs such as "26.3", it is also how often they move to a newer build.
 const DefaultCacheTTL = 30 * time.Minute
 
 type Config struct {

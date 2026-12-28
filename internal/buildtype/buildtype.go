@@ -1,9 +1,7 @@
 // Package buildtype enumerates the kinds of ClickHouse builds the playground can run.
 //
-// The default build type is Release: images are pulled from the public Docker Hub
-// repositories. The other build types (debug and sanitizers) are not published to
-// Docker Hub; their images are built locally from the .deb packages produced by
-// ClickHouse CI on release branches (see the internal/cibuild package).
+// Release images are pulled from Docker Hub. Debug and sanitizer images are built locally
+// from ClickHouse CI binaries (see the internal/cibuild package).
 package buildtype
 
 import (

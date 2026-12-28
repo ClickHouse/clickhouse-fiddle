@@ -41,43 +41,48 @@ func TestResolveCommitSHANotFound(t *testing.T) {
 	}
 }
 
-func TestGetReleaseBranchReport(t *testing.T) {
+func TestGetReport(t *testing.T) {
 	const body = `{"name":"ReleaseBranchCI","status":"success","results":[
-		{"name":"Build (amd_asan)","status":"success","links":["https://x/clickhouse-server_26.3.14.45_amd64.deb"]}
+		{"name":"Build (amd_asan)","status":"success","links":["https://x/clickhouse"]}
 	]}`
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/REFs/26.3/abc/result_releasebranchci.json" {
+		switch r.URL.Path {
+		case "/REFs/26.3/abc/result_releasebranchci.json",
+			"/REFs/26.10/abc/releasebranchci/result_releasebranchci.json",
+			"/REFs/master/abc/masterci/result_masterci.json":
+			_, _ = w.Write([]byte(body))
+		default:
 			http.NotFound(w, r)
-			return
 		}
-		_, _ = w.Write([]byte(body))
 	}))
 	defer srv.Close()
 
 	c := NewClient(zerolog.Nop(), Config{ReportBaseURL: srv.URL})
-	report, err := c.GetReleaseBranchReport(context.Background(), "26.3", "abc")
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
+	for _, ref := range []string{"26.3", "26.10", "master"} {
+		report, err := c.GetReport(context.Background(), ref, "abc")
+		if err != nil {
+			t.Fatalf("%s: unexpected error: %v", ref, err)
+		}
 
-	job, ok := report.FindResult("Build (amd_asan)")
-	if !ok {
-		t.Fatal("expected to find Build (amd_asan)")
-	}
-	if len(job.Links) != 1 {
-		t.Errorf("links = %v", job.Links)
+		job, ok := report.FindResult("Build (amd_asan)")
+		if !ok {
+			t.Fatalf("%s: expected to find Build (amd_asan)", ref)
+		}
+		if len(job.Links) != 1 {
+			t.Errorf("%s: links = %v", ref, job.Links)
+		}
 	}
 }
 
-func TestGetReleaseBranchReportExpired(t *testing.T) {
+func TestGetReportExpired(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusForbidden)
 	}))
 	defer srv.Close()
 
 	c := NewClient(zerolog.Nop(), Config{ReportBaseURL: srv.URL})
-	if _, err := c.GetReleaseBranchReport(context.Background(), "26.3", "abc"); err == nil {
+	if _, err := c.GetReport(context.Background(), "26.3", "abc"); err == nil {
 		t.Error("expected error for expired/missing report")
 	}
 }

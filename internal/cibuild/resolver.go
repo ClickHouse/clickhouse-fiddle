@@ -1,20 +1,20 @@
-// Package cibuild resolves a released ClickHouse version and build type into the set of
-// .deb package URLs needed to build a matching Docker image locally.
+// Package cibuild finds the binary that ClickHouse CI built for a version and build type.
+// It handles only debug and sanitizer builds. Release builds come from Docker Hub.
 //
-// Release builds are served from Docker Hub and are not handled here. For debug and
-// sanitizer builds, the resolver maps the version to its commit sha and reads the
-// per-commit ReleaseBranchCI report to find the produced package URLs.
+// The resolver maps the version to a commit sha. The CI report of that commit contains
+// the URL of the binary. The playground builds a Docker image from that binary.
 package cibuild
 
 import (
 	"context"
-	"path"
 	"regexp"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/lodthe/clickhouse-playground/internal/buildtype"
+	"github.com/lodthe/clickhouse-playground/internal/dockertag"
+	"github.com/lodthe/clickhouse-playground/pkg/chspec"
 	"github.com/lodthe/clickhouse-playground/pkg/clickhousebuilds"
 
 	"github.com/pkg/errors"
@@ -24,19 +24,19 @@ import (
 // fullVersionRe matches a fully qualified release version like "26.3.14.45".
 var fullVersionRe = regexp.MustCompile(`^\d+\.\d+\.\d+\.\d+$`)
 
-// maxCandidateCommits bounds how many recent release-branch commits are probed when a version
-// does not map to an exact tagged commit (e.g. a "major.minor" ref like "26.2").
-const maxCandidateCommits = 5
+// maxCandidateCommits bounds how many recent branch commits are probed for a build.
+const maxCandidateCommits = 10
 
 // BuildSpec describes how to build a ClickHouse image for a non-release build type.
 type BuildSpec struct {
 	// Version is the ClickHouse version, passed as the VERSION Docker build arg.
 	Version string
-	// DownloadURLs are the .deb package URLs passed as DIRECT_DOWNLOAD_URLS.
-	DownloadURLs []string
+	// URL of the clickhouse binary that CI built.
+	BinaryURL string
 }
 
 // Resolver maps a (version, build type) pair to a BuildSpec.
+// The version is a Docker tag for example "latest", "head" or "26.3-alpine".
 type Resolver interface {
 	Resolve(ctx context.Context, version string, bt buildtype.BuildType) (BuildSpec, error)
 }
@@ -45,17 +45,12 @@ type Resolver interface {
 type buildsClient interface {
 	ResolveCommitSHA(ctx context.Context, ref string) (string, error)
 	GetRecentCommitSHAs(ctx context.Context, ref string, limit int) ([]string, error)
-	GetReleaseBranchReport(ctx context.Context, ref, sha string) (*clickhousebuilds.Report, error)
+	GetReport(ctx context.Context, ref, sha string) (*clickhousebuilds.Report, error)
 }
 
-// requiredPackagePrefixes lists the .deb packages the official Dockerfile.ubuntu installs
-// (PACKAGES="clickhouse-client clickhouse-server clickhouse-common-static"). The trailing
-// underscore is significant: it separates the package name from the version and prevents
-// matching "clickhouse-common-static-dbg" or "clickhouse-keeper".
-var requiredPackagePrefixes = []string{
-	"clickhouse-common-static_",
-	"clickhouse-server_",
-	"clickhouse-client_",
+// tagLister is the subset of dockertag.Cache the resolver depends on.
+type tagLister interface {
+	GetAll() []dockertag.Image
 }
 
 type cacheEntry struct {
@@ -65,6 +60,7 @@ type cacheEntry struct {
 
 type resolver struct {
 	cli    buildsClient
+	tags   tagLister
 	logger zerolog.Logger
 	ttl    time.Duration
 
@@ -73,7 +69,7 @@ type resolver struct {
 }
 
 // NewResolver creates a Resolver backed by the given client.
-func NewResolver(logger zerolog.Logger, cli buildsClient, cfg Config) Resolver {
+func NewResolver(logger zerolog.Logger, cli buildsClient, tags tagLister, cfg Config) Resolver {
 	ttl := cfg.CacheTTL
 	if ttl <= 0 {
 		ttl = DefaultCacheTTL
@@ -81,6 +77,7 @@ func NewResolver(logger zerolog.Logger, cli buildsClient, cfg Config) Resolver {
 
 	return &resolver{
 		cli:    cli,
+		tags:   tags,
 		logger: logger,
 		ttl:    ttl,
 		cache:  make(map[string]cacheEntry),
@@ -92,14 +89,15 @@ func (r *resolver) Resolve(ctx context.Context, version string, bt buildtype.Bui
 		return BuildSpec{}, errors.New("release builds are served from Docker Hub, not built locally")
 	}
 
+	version, ref, err := r.resolveVersion(version)
+	if err != nil {
+		return BuildSpec{}, err
+	}
+
+	// Aliases of one version share a cache entry.
 	key := version + "/" + bt.String()
 	if spec, ok := r.cached(key); ok {
 		return spec, nil
-	}
-
-	ref, err := releaseBranchRef(version)
-	if err != nil {
-		return BuildSpec{}, err
 	}
 
 	shas, err := r.candidateSHAs(ctx, version, ref)
@@ -110,7 +108,7 @@ func (r *resolver) Resolve(ctx context.Context, version string, bt buildtype.Bui
 	// Probe candidate commits newest-first until one has a successful build for the variant.
 	var lastErr error
 	for _, sha := range shas {
-		report, err := r.cli.GetReleaseBranchReport(ctx, ref, sha)
+		report, err := r.cli.GetReport(ctx, ref, sha)
 		if err != nil {
 			lastErr = err
 			continue
@@ -122,13 +120,13 @@ func (r *resolver) Resolve(ctx context.Context, version string, bt buildtype.Bui
 			continue
 		}
 
-		urls, err := selectPackageURLs(job.Links)
-		if err != nil {
-			lastErr = errors.Wrapf(err, "%s build artifacts at %s", bt, sha)
+		binaryURL, found := job.BinaryURL()
+		if !found {
+			lastErr = errors.Errorf("the amd64 %s build at %s@%s has no clickhouse binary", bt, ref, sha)
 			continue
 		}
 
-		spec := BuildSpec{Version: version, DownloadURLs: urls}
+		spec := BuildSpec{Version: version, BinaryURL: binaryURL}
 		r.store(key, spec)
 
 		r.logger.Info().
@@ -136,8 +134,7 @@ func (r *resolver) Resolve(ctx context.Context, version string, bt buildtype.Bui
 			Str("build_type", bt.String()).
 			Str("ref", ref).
 			Str("sha", sha).
-			Int("packages", len(urls)).
-			Msg("resolved CI build artifacts")
+			Msg("resolved CI build")
 
 		return spec, nil
 	}
@@ -149,9 +146,38 @@ func (r *resolver) Resolve(ctx context.Context, version string, bt buildtype.Bui
 	return BuildSpec{}, errors.Wrapf(lastErr, "no %s build available for %s", bt, version)
 }
 
+// resolveVersion maps a Docker tag to its ClickHouse version and its CI branch.
+func (r *resolver) resolveVersion(version string) (resolved, ref string, err error) {
+	// "26.3-alpine" holds the same build as "26.3".
+	resolved, _, _ = strings.Cut(version, "-")
+
+	switch resolved {
+	case "head":
+		return resolved, clickhousebuilds.MasterRef, nil
+	case "latest":
+		resolved = r.newestRelease()
+	}
+
+	ref, err = releaseBranchRef(resolved)
+
+	return resolved, ref, err
+}
+
+// newestRelease returns the newest release among the Docker tags. "latest" points to it.
+func (r *resolver) newestRelease() string {
+	newest := ""
+	for _, img := range r.tags.GetAll() {
+		if fullVersionRe.MatchString(img.Tag) && chspec.IsGreater(chspec.Parse(img.Tag), chspec.Parse(newest)) {
+			newest = img.Tag
+		}
+	}
+
+	return newest
+}
+
 // candidateSHAs returns the commit shas to probe for a version, newest-first. A fully
 // qualified version is mapped to its "-stable" tag commit; short refs (and tag-resolution
-// failures) fall back to the most recent commits on the release branch.
+// failures) fall back to the most recent commits on the branch.
 func (r *resolver) candidateSHAs(ctx context.Context, version, ref string) ([]string, error) {
 	var shas []string
 
@@ -182,7 +208,7 @@ func (r *resolver) candidateSHAs(ctx context.Context, version, ref string) ([]st
 	}
 
 	if len(shas) == 0 {
-		return nil, errors.Errorf("no commits found for release branch %s", ref)
+		return nil, errors.Errorf("no commits found for branch %s", ref)
 	}
 
 	return shas, nil
@@ -215,27 +241,4 @@ func releaseBranchRef(version string) (string, error) {
 	}
 
 	return parts[0] + "." + parts[1], nil
-}
-
-// selectPackageURLs picks exactly one URL for each required package from the build job's links.
-func selectPackageURLs(links []string) ([]string, error) {
-	urls := make([]string, 0, len(requiredPackagePrefixes))
-
-	for _, prefix := range requiredPackagePrefixes {
-		var matched string
-		for _, link := range links {
-			base := path.Base(link)
-			if strings.HasPrefix(base, prefix) && strings.HasSuffix(base, ".deb") {
-				matched = link
-				break
-			}
-		}
-		if matched == "" {
-			return nil, errors.Errorf("missing package %s*.deb", prefix)
-		}
-
-		urls = append(urls, matched)
-	}
-
-	return urls, nil
 }

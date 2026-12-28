@@ -2,7 +2,8 @@
 
 These files are copied verbatim from the official ClickHouse server image build context
 and are embedded into the binary (see `../embed.go`). They are used to build debug and
-sanitizer images locally from CI `.deb` packages via the `DIRECT_DOWNLOAD_URLS` build arg.
+sanitizer images locally from the standalone `clickhouse` binary that CI builds, via the
+`single_binary_location_url` build arg.
 
 Source: `docker/server/` in https://github.com/ClickHouse/ClickHouse
 Pinned ref: `994f9d377c7adbe567ef3ba42a2e6b3a4f482e0b`

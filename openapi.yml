@@ -318,7 +318,7 @@ components:
               description: Current build state of the image
             detail:
               type: string
-              description: Human-readable progress stage while building (e.g. "Downloading packages", "Installing packages")
+              description: Human-readable progress stage while building
             error:
               type: string
               description: Failure reason when state is "failed"

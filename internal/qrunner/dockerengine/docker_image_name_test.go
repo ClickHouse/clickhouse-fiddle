@@ -54,18 +54,18 @@ func TestIsPlaygroundImageName(t *testing.T) {
 }
 
 func TestPlaygroundBuildImageName(t *testing.T) {
-	urls := []string{"https://x/clickhouse-server_26.3.14.45_amd64.deb"}
+	const url = "https://x/REFs/26.3/abc/build_amd_asan/clickhouse"
 
-	name := PlaygroundBuildImageName(buildtype.ASAN, "26.3.14.45", urls)
+	name := PlaygroundBuildImageName(buildtype.ASAN, "26.3.14.45", url)
 
 	assert.True(t, strings.HasPrefix(name, "chp-build-asan-26.3.14.45:"), name)
 	assert.True(t, IsPlaygroundImageName(name))
 
 	// Deterministic for the same inputs.
-	assert.Equal(t, name, PlaygroundBuildImageName(buildtype.ASAN, "26.3.14.45", urls))
+	assert.Equal(t, name, PlaygroundBuildImageName(buildtype.ASAN, "26.3.14.45", url))
 
-	// Changes when the artifacts change.
-	other := PlaygroundBuildImageName(buildtype.ASAN, "26.3.14.45", []string{"https://x/other.deb"})
+	// Changes when the build changes.
+	other := PlaygroundBuildImageName(buildtype.ASAN, "26.3.14.45", "https://x/REFs/26.3/def/build_amd_asan/clickhouse")
 	assert.NotEqual(t, name, other)
 
 	// Tag part is a valid 32-char hex digest.

@@ -1,6 +1,7 @@
 package clickhousebuilds
 
 import (
+	"path"
 	"regexp"
 	"strings"
 )
@@ -13,8 +14,8 @@ type Report struct {
 	Results []Result `json:"results"`
 }
 
-// Result is a single CI check. Build jobs (e.g. "Build (amd_asan)") expose their
-// produced package URLs in Links. Results may be nested.
+// Result is a single CI check. Build jobs (e.g. "Build (amd_asan)") expose the URLs of
+// their artifacts in Links. Results may be nested.
 type Result struct {
 	Name    string   `json:"name"`
 	Status  string   `json:"status"`
@@ -50,8 +51,8 @@ func findResult(results []Result, name string) (Result, bool) {
 	return Result{}, false
 }
 
-// amdBuildRe matches an amd64 package build job, capturing the underscore-separated variant
-// tokens. The CI matrix sometimes combines variants into one job, e.g. "Build (amd_asan_ubsan)".
+// amdBuildRe matches an amd64 build job, capturing the underscore-separated variant tokens.
+// The CI matrix sometimes combines variants into one job, e.g. "Build (amd_asan_ubsan)".
 var amdBuildRe = regexp.MustCompile(`^Build \(amd_(.+)\)$`)
 
 // AMDBuildJob returns the first successful amd64 build job that produces the given variant
@@ -59,6 +60,18 @@ var amdBuildRe = regexp.MustCompile(`^Build \(amd_(.+)\)$`)
 // "Build (amd_asan_ubsan)" satisfies both "asan" and "ubsan".
 func (r *Report) AMDBuildJob(variant string) (Result, bool) {
 	return findAMDBuild(r.Results, variant)
+}
+
+// Returns the URL of the clickhouse binary that a build job produced.
+// Every debug and sanitizer build publishes one.
+func (r Result) BinaryURL() (string, bool) {
+	for _, link := range r.Links {
+		if path.Base(link) == "clickhouse" {
+			return link, true
+		}
+	}
+
+	return "", false
 }
 
 func findAMDBuild(results []Result, variant string) (Result, bool) {
